@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.db.database import create_tables
-from app.api import nc_routes, file_routes, chat_routes, kpi_routes
+from app.api import nc_routes, file_routes, chat_routes, kpi_routes, agent1_routes, agent2_routes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("🚀 Démarrage Amdec Intelligent Backend...")
+    logger.info("🚀 Démarrage SEAMTECH Backend...")
     await create_tables()
     logger.info("✅ Tables PostgreSQL OK")
     # Seed KPIs initiaux si table vide
@@ -27,16 +27,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title=" AMDEC API",
-    description="Backend RAG + AMDEC Intelligent — Ollama llama3 + PostgreSQL + ChromaDB",
+    title="SEAMTECH AMDEC API",
+    description="Backend RAG + AMDEC pour SEAMTECH — Ollama llama3 + PostgreSQL + ChromaDB",
     version="2.0.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=settings.cors_list,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -45,11 +45,13 @@ app.include_router(nc_routes.router)
 app.include_router(file_routes.router)
 app.include_router(chat_routes.router)
 app.include_router(kpi_routes.router)
+app.include_router(agent1_routes.router)
+app.include_router(agent2_routes.router)
 
 
 @app.get("/")
 async def root():
-    return {"message": "AMDEC Intelligent API", "version": "2.0.0", "status": "running"}
+    return {"message": "SEAMTECH AMDEC API", "version": "2.0.0", "status": "running"}
 
 @app.get("/health")
 async def health():
@@ -57,7 +59,7 @@ async def health():
 
 
 async def seed_kpis():
-    """Insère les KPIs AMEDC Intelligent réels si la table est vide"""
+    """Insère les KPIs SEAMTECH réels si la table est vide"""
     from app.db.database import AsyncSessionLocal
     from app.models.kpi import KPI
     from app.services.amdec_service import get_kpi_status, get_kpi_impact_f
@@ -103,4 +105,4 @@ async def seed_kpis():
                     statut=statut, impact_f=get_kpi_impact_f(statut),
                 ))
             await db.commit()
-            logger.info(f"✅ {len(KPIS_DATA)} KPIs AMDEC Intelligent insérés")
+            logger.info(f"✅ {len(KPIS_DATA)} KPIs SEAMTECH insérés")

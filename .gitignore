@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .env
 venv/
+backend_env/
 
 # Node
 node_modules/

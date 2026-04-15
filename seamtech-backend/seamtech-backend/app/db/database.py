@@ -39,5 +39,5 @@ async def get_db():
 
 async def create_tables():
     async with engine.begin() as conn:
-        from app.models import nc, fichier, kpi, rag_chunk  # noqa
+        from app.models import nc, fichier, kpi, rag_chunk, produit_process, analyse_defauts  # noqa
         await conn.run_sync(Base.metadata.create_all)
