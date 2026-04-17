@@ -1,227 +1,288 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useRef, useEffect } from "react";
 
 const API = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
-async function callAgent1(endpoint, data, isFile = false) {
-  let res;
-  if (isFile) {
-    const form = new FormData();
-    form.append("file", data);
-    res = await fetch(`${API}/api/agent1/${endpoint}`, { method: "POST", body: form });
-  } else {
-    res = await fetch(`${API}/api/agent1/${endpoint}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-    });
-  }
-  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || `Erreur ${res.status}`); }
-  return res.json();
-}
-
-const TABS = [
-  { id: "texte", label: "Texte libre" },
-  { id: "formulaire", label: "Formulaire" },
-  { id: "fichier", label: "Fichier" },
-  { id: "historique", label: "Historique" },
-];
+const EMPTY = {
+  nom_produit: "", famille: "", variantes: "", fonctions: "",
+  exigences_client: "", exigences_normatives: "",
+  operations: "", equipements: "", parametres: "", controles: "",
+  nc_observees: "", causes_connues: "", effets: "", source_nc: "",
+};
 
 export default function Agent1() {
-  const [tab, setTab] = useState("formulaire");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
-  const [historique, setHistorique] = useState([]);
-  const [form, setForm] = useState({
-    nom_produit: "", variantes: "", fonctions: "", operations: "",
-    equipements: "", controles: "", exigences: "",
-  });
-  const [texteLibre, setTexteLibre] = useState("");
+  const [form, setForm] = useState(EMPTY);
   const [fichier, setFichier] = useState(null);
-
+  const [avecFichier, setAvecFichier] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState({ step: 0, total: 4, message: "" });
+  const [liste, setListe] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [tab, setTab] = useState("saisie");
+  const [error, setError] = useState("");
+  const [enrichirId, setEnrichirId] = useState(null);
+  const fileRef = useRef();
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
 
-  const chargerHistorique = async () => {
+  useEffect(() => { chargerListe(); }, []);
+
+  const chargerListe = async () => {
     try {
       const r = await fetch(`${API}/api/agent1/`);
-      const data = await r.json();
-      setHistorique(data);
+      setListe(await r.json());
     } catch {}
-  };
-
-  useEffect(() => { chargerHistorique(); }, []);
-
-  const lancer = async () => {
-    setError(""); setResult(null); setLoading(true);
-    try {
-      let res;
-      if (tab === "texte") {
-        if (!texteLibre.trim()) throw new Error("Veuillez saisir une description");
-        res = await callAgent1("texte", { description: texteLibre });
-      } else if (tab === "formulaire") {
-        if (!form.nom_produit.trim()) throw new Error("Le nom du produit est obligatoire");
-        res = await callAgent1("formulaire", form);
-      } else if (tab === "fichier") {
-        if (!fichier) throw new Error("Veuillez sélectionner un fichier");
-        res = await callAgent1("fichier", fichier, true);
-      }
-      setResult(res);
-      chargerHistorique();
-    } catch (e) { setError(e.message); }
-    setLoading(false);
   };
 
   const chargerDetail = async (id) => {
     try {
       const r = await fetch(`${API}/api/agent1/${id}`);
-      const data = await r.json();
-      setResult({ modele: data.modele, id: data.id, message: `Modélisation chargée : ${data.nom_produit}` });
-      setTab("formulaire");
+      const d = await r.json();
+      setSelected(d);
+      setTab("resultats");
     } catch {}
   };
 
-  const m = result?.modele;
+  const supprimer = async (id, e) => {
+    e.stopPropagation();
+    if (!window.confirm("Supprimer cette modélisation et toutes ses données ?")) return;
+    await fetch(`${API}/api/agent1/${id}`, { method: "DELETE" });
+    chargerListe();
+    if (selected?.id === id) setSelected(null);
+  };
+
+  const lancer = async () => {
+    if (!form.nom_produit.trim() && !fichier) {
+      setError("Renseignez le nom du produit ou uploadez un fichier.");
+      return;
+    }
+    setError(""); setLoading(true);
+    setProgress({ step: 0, total: 4, message: "Démarrage..." });
+
+    const fd = new FormData();
+    let endpoint = avecFichier && fichier
+      ? "/api/agent1/stream-fichier"
+      : "/api/agent1/stream-formulaire";
+
+    if (enrichirId) {
+      endpoint = `/api/agent1/enrichir/${enrichirId}`;
+    }
+
+    if (avecFichier && fichier) fd.append("file", fichier);
+    Object.entries(form).forEach(([k, v]) => fd.append(k, v));
+
+    try {
+      const res = await fetch(`${API}${endpoint}`, { method: "POST", body: fd });
+      if (!res.ok) throw new Error(`Erreur ${res.status}`);
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n"); buf = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const ev = JSON.parse(line.slice(6));
+            if (ev.type === "progress") setProgress({ step: ev.step, total: ev.total, message: ev.message });
+            if (ev.type === "done") {
+              chargerListe();
+              if (ev.modele?._id) chargerDetail(ev.modele._id);
+              setTab("resultats");
+              setForm(EMPTY); setFichier(null); setAvecFichier(false); setEnrichirId(null);
+            }
+            if (ev.type === "error") setError(ev.message);
+          } catch {}
+        }
+      }
+    } catch (e) { setError(e.message); }
+    setLoading(false);
+  };
+
+  const pct = progress.total > 0 ? Math.round((progress.step / progress.total) * 100) : 0;
+  const m = selected?.modele;
 
   return (
     <div>
-      <div className="page-title">Agent IA 1 — Modélisation Produit-Process</div>
-      <div className="alert alert-info">
-        Établit une représentation structurée du périmètre AMDEC : produit, fonctions, CTQ, opérations, 
-        équipements, contrôles et matrice Opération↔CTQ. Base de référence pour l'Agent 2.
+      <div className="page-title">Agent 1 — Modélisation Produit / Process</div>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        <button className={`btn btn-sm ${tab === "saisie" ? "btn-primary" : "btn-outline"}`} onClick={() => setTab("saisie")}>Saisie</button>
+        <button className={`btn btn-sm ${tab === "resultats" ? "btn-primary" : "btn-outline"}`} onClick={() => setTab("resultats")}>
+          Résultats {liste.length > 0 && `(${liste.length})`}
+        </button>
       </div>
 
-      <div className="panel">
-        <div style={{ display: "flex", gap: 8, marginBottom: 16, borderBottom: "1px solid var(--border)", paddingBottom: 12 }}>
-          {TABS.map(t => (
-            <button key={t.id} className={`btn ${tab === t.id ? "btn-primary" : "btn-outline"} btn-sm`}
-              onClick={() => setTab(t.id)}>{t.label}</button>
-          ))}
-        </div>
+      {tab === "saisie" && (
+        <div className="panel">
+          {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
 
-        {error && <div className="alert alert-error">{error}</div>}
+          {liste.length > 0 && (
+            <div className="form-group" style={{ marginBottom: 14 }}>
+              <label>Enrichir une modélisation existante (même machine / produit)</label>
+              <select value={enrichirId || ""} onChange={e => setEnrichirId(e.target.value || null)}>
+                <option value="">Nouvelle modélisation</option>
+                {liste.map(pp => (
+                  <option key={pp.id} value={pp.id}>#{pp.id} — {pp.nom_produit}</option>
+                ))}
+              </select>
+              {enrichirId && (
+                <div className="note" style={{ marginTop: 6, fontSize: 12, background: "var(--color-background-info)", color: "var(--color-text-info)", padding: "6px 10px", borderRadius: 4 }}>
+                  Les nouvelles données seront fusionnées avec la modélisation #{enrichirId}
+                </div>
+              )}
+            </div>
+          )}
 
-        {tab === "texte" && (
-          <div className="form-group">
-            <label>Décrivez le produit et son process de fabrication en texte libre</label>
-            <textarea rows={8} value={texteLibre} onChange={e => setTexteLibre(e.target.value)}
-              placeholder="Ex: Nous fabriquons des voiles de bateau en tissu polyester. Le process comprend la découpe au laser, l'assemblage par couture, le thermocollage des renforts, le contrôle dimensionnel final et l'emballage. Les exigences clients principales sont la résistance à la traction > 500N, l'étanchéité aux jointures et les dimensions ± 2mm..." />
+          <div style={{ display: "flex", gap: 8, marginBottom: 14, alignItems: "center" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
+              <input type="checkbox" checked={avecFichier} onChange={e => setAvecFichier(e.target.checked)} style={{ width: "auto" }} />
+              Inclure un fichier (gamme, plan de contrôle, spécification, rapport d'audit...)
+            </label>
           </div>
-        )}
 
-        {tab === "formulaire" && (
-          <div className="form-grid">
+          {avecFichier && (
+            <div onClick={() => fileRef.current?.click()}
+              style={{ border: "1px dashed var(--border)", borderRadius: 6, padding: "14px 20px", cursor: "pointer", marginBottom: 14, textAlign: "center", fontSize: 13 }}>
+              <input ref={fileRef} type="file" accept=".xlsx,.csv,.pdf" style={{ display: "none" }} onChange={e => setFichier(e.target.files[0])} />
+              {fichier
+                ? <span><strong>{fichier.name}</strong> — {(fichier.size / 1024).toFixed(0)} KB</span>
+                : <span style={{ color: "var(--text-light)" }}>Cliquez pour sélectionner un fichier (xlsx, csv, pdf)</span>}
+            </div>
+          )}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="form-group">
-              <label>Nom du produit *</label>
-              <input value={form.nom_produit} onChange={set("nom_produit")} placeholder="Ex: Grande Voile de Bateau" />
+              <label>Nom du produit / machine *</label>
+              <input value={form.nom_produit} onChange={set("nom_produit")} />
+            </div>
+            <div className="form-group">
+              <label>Famille</label>
+              <input value={form.famille} onChange={set("famille")} />
             </div>
             <div className="form-group">
               <label>Variantes</label>
-              <input value={form.variantes} onChange={set("variantes")} placeholder="Ex: Taille S, M, L / Tissu A, B" />
-            </div>
-            <div className="form-group" style={{ gridColumn: "1/-1" }}>
-              <label>Fonctions principales *</label>
-              <textarea rows={2} value={form.fonctions} onChange={set("fonctions")}
-                placeholder="Ex: Propulsion du voilier, Résistance aux vents marins, Durabilité aux UV..." />
-            </div>
-            <div className="form-group" style={{ gridColumn: "1/-1" }}>
-              <label>Opérations du process (dans l'ordre) *</label>
-              <textarea rows={3} value={form.operations} onChange={set("operations")}
-                placeholder="Ex: 1-Réception tissu, 2-Découpe laser, 3-Couture assemblage, 4-Thermocollage renforts, 5-Contrôle dimensionnel, 6-Emballage" />
+              <input value={form.variantes} onChange={set("variantes")} />
             </div>
             <div className="form-group">
-              <label>Équipements utilisés *</label>
-              <textarea rows={2} value={form.equipements} onChange={set("equipements")}
-                placeholder="Ex: Table de découpe laser ZEMAT, Machines à coudre industrielles, Presses thermocollage..." />
+              <label>Fonctions principales</label>
+              <input value={form.fonctions} onChange={set("fonctions")} />
             </div>
             <div className="form-group">
+              <label>Exigences client</label>
+              <textarea rows={2} value={form.exigences_client} onChange={set("exigences_client")} />
+            </div>
+            <div className="form-group">
+              <label>Exigences normatives</label>
+              <textarea rows={2} value={form.exigences_normatives} onChange={set("exigences_normatives")} />
+            </div>
+            <div className="form-group" style={{ gridColumn: "1/-1" }}>
+              <label>Opérations du process</label>
+              <textarea rows={2} value={form.operations} onChange={set("operations")} />
+            </div>
+            <div className="form-group">
+              <label>Équipements / machines</label>
+              <textarea rows={2} value={form.equipements} onChange={set("equipements")} />
+            </div>
+            <div className="form-group">
+              <label>Paramètres clés</label>
+              <textarea rows={2} value={form.parametres} onChange={set("parametres")} />
+            </div>
+            <div className="form-group" style={{ gridColumn: "1/-1" }}>
               <label>Contrôles existants</label>
-              <textarea rows={2} value={form.controles} onChange={set("controles")}
-                placeholder="Ex: Contrôle réception tissu (visuel), Contrôle dimensional final (mètre), Contrôle étanchéité (test eau)..." />
+              <textarea rows={2} value={form.controles} onChange={set("controles")} />
             </div>
             <div className="form-group" style={{ gridColumn: "1/-1" }}>
-              <label>Exigences (client, normatives, réglementaires)</label>
-              <textarea rows={2} value={form.exigences} onChange={set("exigences")}
-                placeholder="Ex: Résistance traction > 500N (client Decathlon), ISO 9001:2015, Dimensions ± 2mm, Marquage CE..." />
+              <label>NC / défauts observés (données terrain)</label>
+              <textarea rows={2} value={form.nc_observees} onChange={set("nc_observees")} />
+            </div>
+            <div className="form-group">
+              <label>Causes connues</label>
+              <textarea rows={2} value={form.causes_connues} onChange={set("causes_connues")} />
+            </div>
+            <div className="form-group">
+              <label>Effets constatés</label>
+              <textarea rows={2} value={form.effets} onChange={set("effets")} />
+            </div>
+            <div className="form-group">
+              <label>Source</label>
+              <input value={form.source_nc} onChange={set("source_nc")} />
             </div>
           </div>
-        )}
 
-        {tab === "fichier" && (
-          <div>
-            <div className="upload-zone" onClick={() => document.getElementById("ag1-file").click()}
-              style={{ padding: 30, textAlign: "center", cursor: "pointer" }}>
-              <input id="ag1-file" type="file" style={{ display: "none" }} accept=".xlsx,.csv,.pdf"
-                onChange={e => setFichier(e.target.files[0])} />
-              <div style={{ fontSize: 32, marginBottom: 8 }}>📁</div>
-              <div className="upload-text">
-                {fichier ? <strong>{fichier.name}</strong> : <>Glissez ou <strong>cliquez pour parcourir</strong></>}
+          {loading && (
+            <div style={{ marginTop: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4 }}>
+                <span style={{ color: "var(--text-light)" }}>{progress.message}</span>
+                <span style={{ fontWeight: 500 }}>{pct}%</span>
               </div>
-              <div style={{ fontSize: 11, color: "var(--text-light)", marginTop: 4 }}>xlsx, csv, pdf — gammes, plans de contrôle, spécifications...</div>
+              <div className="progress-bar"><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
             </div>
-          </div>
-        )}
+          )}
 
-        {tab === "historique" && (
-          <div className="table-scroll">
-            <table>
-              <thead><tr><th>ID</th><th>Produit</th><th>Famille</th><th>Source</th><th>Statut</th><th>Action</th></tr></thead>
-              <tbody>
-                {historique.length === 0
-                  ? <tr><td colSpan={6} className="no-data">Aucune modélisation — lancez l'Agent 1</td></tr>
-                  : historique.map(h => (
-                    <tr key={h.id}>
-                      <td><small style={{ fontFamily: "monospace" }}>#{h.id}</small></td>
-                      <td><strong>{h.nom_produit}</strong></td>
-                      <td><small>{h.famille || "—"}</small></td>
-                      <td><small>{h.source_fichier || "manuel"}</small></td>
-                      <td><span className={`badge ${h.statut === "validé" ? "badge-green" : "badge-blue"}`}>{h.statut}</span></td>
-                      <td><button className="btn btn-outline btn-sm" onClick={() => chargerDetail(h.id)}>Charger</button></td>
-                    </tr>
-                  ))
-                }
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab !== "historique" && (
-          <div style={{ marginTop: 16 }}>
+          <div style={{ marginTop: 16, display: "flex", gap: 8 }}>
             <button className="btn btn-primary" onClick={lancer} disabled={loading}>
-              {loading ? <><span className="spinner" />Analyse en cours (llama3.2)...</> : "🚀 Lancer Agent 1"}
+              {loading ? <><span className="spinner" />Analyse en cours...</> : enrichirId ? "Enrichir la modélisation" : "Lancer l'Agent 1"}
+            </button>
+            <button className="btn btn-outline" onClick={() => { setForm(EMPTY); setFichier(null); setAvecFichier(false); setEnrichirId(null); setError(""); }}>
+              Réinitialiser
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {result && m && (
+      {tab === "resultats" && (
         <div>
-          <div className="alert alert-success">{result.message}</div>
-
-          <div className="panel">
-            <div className="panel-title">📦 Produit modélisé</div>
-            <div className="cards-row">
-              <div className="card"><div className="card-label">Produit</div><div style={{ fontWeight: 600, marginTop: 4 }}>{m.produit?.nom || "—"}</div></div>
-              <div className="card"><div className="card-label">Famille</div><div style={{ marginTop: 4 }}>{m.produit?.famille || "—"}</div></div>
-              <div className="card"><div className="card-label">CTQ identifiées</div><div className="card-value blue">{m.ctq?.length || 0}</div></div>
-              <div className="card"><div className="card-label">Opérations</div><div className="card-value blue">{m.process?.operations?.length || 0}</div></div>
-            </div>
-            {m.produit?.variantes?.length > 0 && (
-              <div style={{ marginTop: 8 }}><strong>Variantes :</strong> {m.produit.variantes.join(", ")}</div>
-            )}
-          </div>
-
-          {m.ctq?.length > 0 && (
-            <div className="panel">
-              <div className="panel-title">🎯 CTQ — Caractéristiques Critiques</div>
+          {liste.length > 0 && (
+            <div className="table-wrap" style={{ marginBottom: 16 }}>
+              <div className="table-header">
+                <span className="table-title">Modélisations enregistrées ({liste.length})</span>
+              </div>
               <div className="table-scroll">
                 <table>
-                  <thead><tr><th>ID</th><th>Désignation</th><th>Spécification</th><th>Unité</th><th>Critique</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>ID</th><th>Produit / Machine</th><th>Famille</th>
+                      <th>Opérations</th><th>CTQ</th><th>Source</th><th>Date</th><th></th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {m.ctq.map((c, i) => (
-                      <tr key={i}>
-                        <td><span className="badge badge-blue">{c.id}</span></td>
-                        <td><strong>{c.designation}</strong></td>
-                        <td>{c.specification}</td>
-                        <td>{c.unite || "—"}</td>
-                        <td>{c.critique ? <span className="badge badge-red">Oui</span> : <span className="badge badge-gray">Non</span>}</td>
+                    {liste.map(pp => (
+                      <tr key={pp.id} onClick={() => chargerDetail(pp.id)}
+                        style={{ cursor: "pointer", background: selected?.id === pp.id ? "#eaf2fb" : undefined }}>
+                        <td><small style={{ fontFamily: "monospace" }}>#{pp.id}</small></td>
+                        <td><strong>{pp.nom_produit}</strong></td>
+                        <td><small>{pp.famille || "—"}</small></td>
+                        <td>
+                          <span style={{ fontWeight: 600 }}>{pp.nb_operations}</span>
+                          {pp.operations_noms?.length > 0 && (
+                            <div style={{ fontSize: 10, color: "var(--text-light)" }}>
+                              {pp.operations_noms.slice(0, 3).join(", ")}{pp.operations_noms.length > 3 ? "..." : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span style={{ fontWeight: 600 }}>{pp.nb_ctq}</span>
+                          {pp.ctq_noms?.length > 0 && (
+                            <div style={{ fontSize: 10, color: "var(--text-light)" }}>
+                              {pp.ctq_noms.slice(0, 2).join(", ")}{pp.ctq_noms.length > 2 ? "..." : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td><small>{pp.source}</small></td>
+                        <td><small>{pp.created_at ? new Date(pp.created_at).toLocaleDateString("fr-FR") : "—"}</small></td>
+                        <td onClick={e => e.stopPropagation()}>
+                          <div style={{ display: "flex", gap: 4 }}>
+                            <button className="btn btn-outline btn-sm" style={{ fontSize: 10, padding: "2px 8px" }}
+                              onClick={() => { setEnrichirId(String(pp.id)); setTab("saisie"); }}>
+                              Enrichir
+                            </button>
+                            <button className="btn btn-sm" style={{ background: "#fde8e8", color: "#c0392b", padding: "2px 8px", fontSize: 10 }}
+                              onClick={e => supprimer(pp.id, e)}>Supprimer</button>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -230,47 +291,119 @@ export default function Agent1() {
             </div>
           )}
 
-          {m.process?.operations?.length > 0 && (
-            <div className="panel">
-              <div className="panel-title">⚙ Opérations du Process</div>
-              {m.process.operations.map((op, i) => (
-                <div key={i} style={{ background: "var(--bg)", borderRadius: 8, padding: 12, marginBottom: 10 }}>
-                  <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 8 }}>
-                    <span className="badge badge-blue">{op.id}</span>
-                    <strong>{op.nom}</strong>
-                    {op.ctq_impactees?.map(c => <span key={c} className="badge badge-orange">{c}</span>)}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-light)", marginBottom: 6 }}>{op.description}</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, fontSize: 12 }}>
-                    <div><strong>Équipements :</strong> {op.equipements?.join(", ") || "—"}</div>
-                    <div><strong>Contrôles préventifs :</strong> {op.controles_preventifs?.join(", ") || "—"}</div>
-                    <div><strong>Contrôles détectifs :</strong> {op.controles_detectifs?.join(", ") || "—"}</div>
-                  </div>
+          {m && (
+            <div>
+              <div className="panel">
+                <div className="panel-title">{m.produit?.nom || selected?.nom_produit}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12 }}>
+                  <div className="card"><div className="card-label">Famille</div><div style={{ fontWeight: 600, marginTop: 4 }}>{m.produit?.famille || "—"}</div></div>
+                  <div className="card"><div className="card-label">CTQ</div><div className="card-value blue">{m.ctq?.length || 0}</div></div>
+                  <div className="card"><div className="card-label">Opérations</div><div className="card-value blue">{m.process?.operations?.length || 0}</div></div>
+                  <div className="card"><div className="card-label">Zones à risque</div><div className="card-value orange">{m.zones_risque?.length || 0}</div></div>
                 </div>
-              ))}
-            </div>
-          )}
+                {m.produit?.fonctions?.length > 0 && (
+                  <div style={{ marginTop: 10, fontSize: 13 }}><strong>Fonctions :</strong> {m.produit.fonctions.join(" — ")}</div>
+                )}
+                {m.exigences?.client?.length > 0 && (
+                  <div style={{ marginTop: 6, fontSize: 13 }}><strong>Exigences client :</strong> {m.exigences.client.join(", ")}</div>
+                )}
+                {m.exigences?.normatives?.length > 0 && (
+                  <div style={{ marginTop: 4, fontSize: 13 }}><strong>Normes :</strong> {m.exigences.normatives.join(", ")}</div>
+                )}
+              </div>
 
-          {m.zones_risque?.length > 0 && (
-            <div className="panel">
-              <div className="panel-title">⚠️ Zones à risque identifiées</div>
-              {m.zones_risque.map((z, i) => (
-                <div key={i} className="alert alert-warning" style={{ marginBottom: 6 }}>{z}</div>
-              ))}
-            </div>
-          )}
-
-          {m.synthese && (
-            <div className="panel">
-              <div className="panel-title">📋 Synthèse Agent 1</div>
-              <p style={{ fontSize: 13, lineHeight: 1.7 }}>{m.synthese}</p>
-              {result.id && (
-                <div style={{ marginTop: 12 }}>
-                  <button className="btn btn-primary" onClick={() => window.location.href = "#agent2"}>
-                    ➡ Passer à l'Agent 2 — Analyse Défauts (id: {result.id})
-                  </button>
+              {m.ctq?.length > 0 && (
+                <div className="table-wrap" style={{ marginBottom: 16 }}>
+                  <div className="table-header"><span className="table-title">CTQ — Caractéristiques Critiques</span></div>
+                  <table>
+                    <thead><tr><th>Réf.</th><th>Désignation</th><th>Spécification</th><th>Unité</th><th>Critique</th></tr></thead>
+                    <tbody>
+                      {m.ctq.map((c, i) => (
+                        <tr key={i}>
+                          <td><span className="badge badge-blue">{c.id}</span></td>
+                          <td><strong>{c.designation}</strong></td>
+                          <td>{c.specification}</td>
+                          <td>{c.unite || "—"}</td>
+                          <td>{c.critique ? <span className="badge badge-red">Oui</span> : <span className="badge badge-gray">Non</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
+
+              {m.process?.operations?.length > 0 && (
+                <div className="table-wrap" style={{ marginBottom: 16 }}>
+                  <div className="table-header"><span className="table-title">Opérations du Process</span></div>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Réf.</th><th>Opération</th><th>CTQ impactées</th>
+                          <th>Équipements</th><th>Paramètres clés</th>
+                          <th>Contrôles préventifs</th><th>Contrôles détectifs</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {m.process.operations.map((op, i) => (
+                          <tr key={i}>
+                            <td><span className="badge badge-blue">{op.id}</span></td>
+                            <td>
+                              <strong>{op.nom}</strong>
+                              {op.description && <div style={{ fontSize: 11, color: "var(--text-light)", marginTop: 2 }}>{op.description}</div>}
+                            </td>
+                            <td>{op.ctq_impactees?.map(c => <span key={c} className="badge badge-orange" style={{ marginRight: 3 }}>{c}</span>)}</td>
+                            <td><small>{op.equipements?.join(", ") || "—"}</small></td>
+                            <td><small>{op.parametres_cles?.join(", ") || "—"}</small></td>
+                            <td><small>{op.controles_preventifs?.map((c,j) => <div key={j}>• {c}</div>)}</small></td>
+                            <td><small>{op.controles_detectifs?.map((c,j) => <div key={j}>• {c}</div>)}</small></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {m.matrice_op_ctq && Object.keys(m.matrice_op_ctq).length > 0 && (
+                <div className="table-wrap" style={{ marginBottom: 16 }}>
+                  <div className="table-header"><span className="table-title">Matrice Opération ↔ CTQ</span></div>
+                  <table>
+                    <thead><tr><th>Opération</th><th>CTQ impactées</th></tr></thead>
+                    <tbody>
+                      {Object.entries(m.matrice_op_ctq).map(([op, ctqs]) => (
+                        <tr key={op}>
+                          <td><span className="badge badge-blue">{op}</span></td>
+                          <td>{(Array.isArray(ctqs) ? ctqs : []).map(c => <span key={c} className="badge badge-orange" style={{ marginRight: 3 }}>{c}</span>)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {m.zones_risque?.length > 0 && (
+                <div className="panel">
+                  <div className="panel-title">Zones à risque identifiées</div>
+                  {m.zones_risque.map((z, i) => <div key={i} className="alert alert-warning" style={{ marginBottom: 6 }}>{z}</div>)}
+                </div>
+              )}
+
+              {m.synthese && (
+                <div className="panel">
+                  <div className="panel-title">Synthèse</div>
+                  <p style={{ fontSize: 13, lineHeight: 1.7 }}>{m.synthese}</p>
+                  <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-light)" }}>
+                    ID {selected?.id} — Disponible dans l'Agent 2 via la liste déroulante
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!m && liste.length === 0 && (
+            <div style={{ textAlign: "center", padding: 40, color: "var(--text-light)", fontSize: 13 }}>
+              Aucune modélisation. Allez dans "Saisie" pour lancer l'Agent 1.
             </div>
           )}
         </div>

@@ -194,3 +194,44 @@ Identifie les CTQ probables et la matrice Opération-CTQ."""
 
     raw = _call_ollama(prompt, AGENT1_SYSTEM, timeout=180)
     return _parse_json_response(raw)
+
+
+
+
+
+
+
+
+
+
+
+
+def modeliser_unifie(type_input: str, data: dict) -> dict:
+    """
+    Fonction unifiée pour appeler le bon mode de modélisation
+    """
+
+    if type_input == "texte":
+        return modeliser_depuis_texte(
+            description=data.get("description", "")
+        )
+
+    elif type_input == "fichier":
+        return modeliser_depuis_fichier(
+            texte_extrait=data.get("texte", ""),
+            nom_fichier=data.get("nom_fichier", "fichier")
+        )
+
+    elif type_input == "formulaire":
+        return modeliser_depuis_formulaire(
+            nom_produit=data.get("nom_produit", ""),
+            fonctions=data.get("fonctions", ""),
+            operations=data.get("operations", ""),
+            equipements=data.get("equipements", ""),
+            controles=data.get("controles", ""),
+            exigences=data.get("exigences", ""),
+            variantes=data.get("variantes", "")
+        )
+
+    else:
+        return {"erreur": "type_input invalide"}
