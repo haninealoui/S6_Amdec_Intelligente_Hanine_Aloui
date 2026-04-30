@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
-from app.models.nc import NonConformite
+from app.models.all_models import NonConformite
 from app.services.amdec_service import compute_amdec
 import logging
 

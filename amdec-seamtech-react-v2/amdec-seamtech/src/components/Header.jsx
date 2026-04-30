@@ -7,12 +7,11 @@ export default function Header() {
   return (
     <header className="header">
       <h1>AMDEC Intelligent — Gestion des Risques Produit/Process</h1>
-      <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 16, color: "rgba(255,255,255,0.85)", fontSize: 12 }}>
         <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span className="status-dot" />
-          Système actif
+          <span className="status-dot" />Système actif
         </span>
-        <span style={{ fontSize: 12, opacity: 0.7 }}>{date}</span>
+        <span>{date}</span>
       </div>
     </header>
   );

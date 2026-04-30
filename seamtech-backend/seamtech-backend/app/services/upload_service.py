@@ -11,9 +11,9 @@ import logging
 from pathlib import Path
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.fichier import Fichier
-from app.models.rag_chunk import RagChunk
-from app.models.nc import NonConformite
+from app.models.all_models import Fichier
+from app.models.all_models import RagChunk
+from app.models.all_models import NonConformite
 from app.services.file_parser import extract_text_and_ncs, chunk_text, handle_missing
 from app.services.amdec_service import compute_amdec
 from app.rag.rag_service import index_chunks, extract_ncs_via_llm, generate_nc_effet

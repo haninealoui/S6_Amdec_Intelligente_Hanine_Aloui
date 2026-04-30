@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 from app.db.database import get_db
-from app.models.fichier import Fichier
-from app.models.nc import NonConformite
-from app.models.rag_chunk import RagChunk
+from app.models.all_models import Fichier
+from app.models.all_models import NonConformite
+from app.models.all_models import RagChunk
 from app.services.upload_service import process_uploaded_file
 from app.schemas.schemas import FichierResponse
 from app.core.config import get_settings

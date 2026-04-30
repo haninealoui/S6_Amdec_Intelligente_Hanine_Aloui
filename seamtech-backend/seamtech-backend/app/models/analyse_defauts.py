@@ -1,71 +1,89 @@
 """
-Modèle Agent 2 — Analyse Défauts-Causes-Effets (AMDEC unifiée)
+Table : modes_defaillance
+Structure AMDEC Processus — conforme cahier des charges + notes encadrant
+Produit → Opération → Mode de défaillance → Effets → Causes 6M → F × G = Criticité
 """
-from sqlalchemy import Column, Integer, String, Text, DateTime, Float, ForeignKey
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.database import Base
 
 
-class AnalyseDefauts(Base):
-    """Table principale Agent 2 — une ligne = un défaut analysé"""
-    __tablename__ = "analyse_defauts"
+class ModeDefaillance(Base):
+    """
+    Une ligne = un mode de défaillance AMDEC.
+    Noms de colonnes = noms affichés dans l'interface.
+    """
+    __tablename__ = "modes_defaillance"
 
-    id              = Column(Integer, primary_key=True, index=True)
+    id                    = Column(Integer, primary_key=True, index=True)
 
-    # ── Lien Agent 1 ──────────────────────────────────────
-    produit_process_id = Column(Integer, ForeignKey("produit_process.id"), nullable=True)
-    produit_process    = relationship("ProduitProcess", back_populates="analyses_defauts")
+    # ── Lien vers modélisation Agent 1
+    produit_process_id    = Column(Integer, ForeignKey("produit_process.id", ondelete="CASCADE"))
+    produit_process       = relationship("ProduitProcess", back_populates="modes_defaillance")
 
-    # ── Contexte ──────────────────────────────────────────
-    produit         = Column(String(300))    # Nom produit/variante
-    operation       = Column(String(300))    # Opération concernée
-    ctq             = Column(String(300))    # CTQ / exigence liée
+    # ── Produit / Variante
+    produit               = Column(String(300))
 
-    # ── Défaut ────────────────────────────────────────────
-    defaut          = Column(Text, nullable=False)   # Description du défaut
-    type_defaut     = Column(String(100))    # Produit / Process
-    formulation_std = Column(Text)           # Formulation standardisée QALITAS
+    # ── Opération
+    operation             = Column(String(300), nullable=False)
+    operation_numero      = Column(Integer)
 
-    # ── Causes classées 6M ────────────────────────────────
-    cause_main_oeuvre   = Column(Text)   # Main d'œuvre (compétence, fatigue...)
-    cause_machine       = Column(Text)   # Machine/outillage (usure, panne...)
-    cause_methode       = Column(Text)   # Méthode (instruction absente...)
-    cause_matiere       = Column(Text)   # Matière (variabilité lot, humidité...)
-    cause_milieu        = Column(Text)   # Milieu (température, poussière...)
-    cause_mesure        = Column(Text)   # Mesure (moyen non étalonné...)
-    causes_json         = Column(Text)   # JSON complet toutes causes
+    # ── CTQ / Exigence liée (cahier des charges : "CTQ / exigence liée")
+    ctq                   = Column(String(300))
 
-    # ── Effets ────────────────────────────────────────────
-    effet_produit       = Column(Text)   # Effet sur le produit (rebut, retouche...)
-    effet_client        = Column(Text)   # Effet client (réclamation, retour...)
-    effet_entreprise    = Column(Text)   # Effet entreprise (coût, image...)
-    effet_conformite    = Column(Text)   # Impact conformité (ISO, réglementaire...)
-    effets_json         = Column(Text)   # JSON complet tous effets
+    # ── Mode de défaillance (formulation standard)
+    mode_defaillance      = Column(Text, nullable=False)
 
-    # ── Contrôles ─────────────────────────────────────────
-    controles_preventifs    = Column(Text)
-    controles_detectifs     = Column(Text)
-    couverture_controle     = Column(String(20))  # OK / partielle / absente
+    # ── Type de défaillance
+    type_defaillance      = Column(String(100))
 
-    # ── Scores AMDEC (à remplir après Agent 2) ────────────
-    gravite         = Column(Integer)    # G
-    occurrence      = Column(Integer)    # O
-    detection       = Column(Integer)    # D
-    ipr             = Column(Integer)    # IPR = G × O × D
-    priorite        = Column(String(20)) # CRITIQUE / ÉLEVÉ / MOYEN / FAIBLE
+    # ── Catégorie (demande encadrant)
+    categorie_defaillance = Column(String(50))   # Critique / Majeure / Mineure
 
-    # ── Metadata IA ───────────────────────────────────────
-    commentaire_ia      = Column(Text)
-    incertitudes        = Column(Text)   # Champs "à confirmer"
-    confiance           = Column(Float, default=1.0)
-    statut_validation   = Column(String(50), default="à_valider")  # à_valider / validé
+    # ── Effets (JSON : produit / client / entreprise / conformité)
+    effets                = Column(Text)
 
-    # ── Source ────────────────────────────────────────────
-    source_donnees  = Column(String(200))  # NC historiques / audit / terrain / manuel
+    # ── Causes (texte global)
+    causes                = Column(Text)
 
-    created_at  = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at  = Column(DateTime(timezone=True), onupdate=func.now())
+    # ── Causes 6M (Classification automatique — étape 2 cahier des charges)
+    cause_main_oeuvre     = Column(Text)   # M1 : Main d'œuvre
+    cause_machine         = Column(Text)   # M2 : Machine
+    cause_methode         = Column(Text)   # M3 : Méthode
+    cause_matiere         = Column(Text)   # M4 : Matière
+    cause_milieu          = Column(Text)   # M5 : Milieu
+    cause_mesure          = Column(Text)   # M6 : Mesure
 
-    def __repr__(self):
-        return f"<Défaut: {self.defaut[:50]} | IPR={self.ipr}>"
+    # ── Cotation F × G = C
+    frequence             = Column(Integer)   # F (1-10)
+    gravite               = Column(Integer)   # G (1-10)
+    criticite             = Column(Integer)   # C = F × G
+
+    # ── Niveau (couleur)
+    niveau_criticite      = Column(String(20))  # Vert / Jaune / Orange / Rouge
+
+    # ── Criticité résiduelle (après actions correctives)
+    frequence_residuelle  = Column(Integer)
+    gravite_residuelle    = Column(Integer)
+    criticite_residuelle  = Column(Integer)
+
+    # ── Contrôles existants (étape 4 cahier des charges)
+    controles_detection   = Column(Text)         # Moyen de détection
+    couverture_controle   = Column(String(20))   # OK / partielle / absente
+
+    # ── Actions
+    actions_correctives   = Column(Text)   # JSON list
+    actions_preventives   = Column(Text)   # JSON list
+    responsable_action    = Column(String(200))
+    delai_action          = Column(String(100))
+
+    # ── Validation assistée (étape 6 cahier des charges)
+    statut_validation     = Column(String(50), default="à_valider")
+
+    # ── Traçabilité / Audit trail
+    source_donnees        = Column(String(500))
+    commentaire_ia        = Column(Text)         # JSON audit trail complet
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())

@@ -6,7 +6,7 @@ from app.services.nc_service import get_all_ncs, get_dashboard_stats
 from app.services.amdec_service import compute_amdec
 from app.rag.rag_service import generate_nc_effet
 from app.schemas.schemas import NCResponse, NCListResponse, DashboardStats, ManualNCRequest
-from app.models.nc import NonConformite
+from app.models.all_models import NonConformite
 import time, logging
 
 logger = logging.getLogger(__name__)
