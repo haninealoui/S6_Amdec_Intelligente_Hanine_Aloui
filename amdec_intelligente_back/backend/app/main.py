@@ -34,10 +34,12 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
 
+# ── Routers principaux
 from app.api import (
     agent1_routes, agent2_routes, agent3_routes,
     agent4_routes, chat_routes, auth_routes
@@ -50,6 +52,15 @@ app.include_router(agent3_routes.router)
 app.include_router(agent4_routes.router)
 app.include_router(chat_routes.router)
 
+# ── Router export AMDEC (XLSX, email, alertes)
+try:
+    from app.api.amdec_export_routes import router as amdec_export_router
+    app.include_router(amdec_export_router)
+    logger.info("Router AMDEC export charge (XLSX, email, alertes)")
+except Exception as e:
+    logger.warning(f"Router AMDEC export non charge: {e}")
+
+# ── Routers optionnels
 try:
     from app.api import nc_routes, file_routes, kpi_routes
     app.include_router(nc_routes.router)
@@ -70,11 +81,7 @@ async def health():
 
 
 async def _seed():
-    """
-    Seed minimal : cree uniquement l'utilisateur admin si absent.
-    Les KPIs statiques sont supprimes — les donnees KPI sont chargees
-    dynamiquement depuis les fichiers Excel SEAMTECH via l'Agent 1.
-    """
+    """Seed minimal : crée uniquement l'utilisateur admin si absent."""
     from app.db.database import AsyncSessionLocal
     from app.models.all_models import Utilisateur
     from sqlalchemy import select, func
@@ -101,5 +108,3 @@ async def _seed():
             ))
             await db.commit()
             logger.info("Utilisateur admin cree: admin@amdec.local / admin123")
-        # KPIs statiques supprimes intentionnellement.
-        # Les donnees qualite sont chargees via l'Agent 1 depuis les fichiers SEAMTECH.

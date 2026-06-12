@@ -10,10 +10,9 @@ import Agent3    from "./pages/Agent3";
 import Agent4    from "./pages/Agent4";
 import AmdecTable from "./pages/AmdecTable";
 import Chat      from "./pages/Chat";
+import { ProduitProvider, useProduit } from "./pages/ProduitContext";
 
-// Guard : si un import retourne un objet ou undefined, React plante avec
-// "Element type is invalid: got object".
-// Ce bloc détecte le coupable au démarrage et l'affiche dans la console.
+// ── Guard dev : détecte les imports invalides au démarrage
 if (process.env.NODE_ENV === "development") {
   const imports = {
     Header, Sidebar, Login, Profile,
@@ -23,9 +22,7 @@ if (process.env.NODE_ENV === "development") {
   Object.entries(imports).forEach(([name, comp]) => {
     if (typeof comp !== "function") {
       console.error(
-        `[App] Import invalide : "${name}" est de type "${typeof comp}" ` +
-        `(attendu: "function"). ` +
-        `Vérifiez l'export default dans le fichier correspondant.`,
+        `[App] Import invalide : "${name}" est de type "${typeof comp}"`,
         comp
       );
     }
@@ -43,13 +40,17 @@ const INITIAL_CHAT = [
   },
 ];
 
-export default function App() {
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPOSANT INTERNE — accès au contexte produit pour la synchronisation
+// Doit être DANS ProduitProvider pour pouvoir appeler useProduit()
+// ─────────────────────────────────────────────────────────────────────────────
+
+function AppContent() {
+  const { produitActif } = useProduit();
+
   const [user, setUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("amdec_user"));
-    } catch {
-      return null;
-    }
+    try { return JSON.parse(localStorage.getItem("amdec_user")); }
+    catch { return null; }
   });
   const [token, setToken] = useState(
     () => localStorage.getItem("amdec_token") || ""
@@ -62,7 +63,7 @@ export default function App() {
   const [chatLoading,   setChatLoading]   = useState(false);
   const [chatStreaming,  setChatStreaming] = useState("");
 
-  // ── Agent states
+  // ── Agent states — EXACTEMENT comme dans le code original qui fonctionnait
   const [agent1State, setAgent1State] = useState({
     loading: false,
     progress: { step: 0, total: 5, message: "" },
@@ -113,6 +114,17 @@ export default function App() {
     selectedPPId: "",
   });
 
+  // ── Synchronisation automatique produit actif → agents
+  // Quand le produit change dans Agent1, les autres agents se mettent à jour
+  React.useEffect(() => {
+    if (produitActif?.id) {
+      const id = String(produitActif.id);
+      setAgent2State((p) => ({ ...p, agent1Id: id }));
+      setAgent3State((p) => ({ ...p, agent1Id: id, selectedPPId: id }));
+      setAgent4State((p) => ({ ...p, selectedPPId: id }));
+    }
+  }, [produitActif?.id]); // eslint-disable-line
+
   // ── Auth handlers
   const handleLogin = (u, t) => {
     setUser(u);
@@ -139,7 +151,7 @@ export default function App() {
   // ── Auth gate
   if (!user) return <Login onLogin={handleLogin} />;
 
-  // ── Page router
+  // ── Page router — EXACTEMENT comme l'original qui fonctionnait
   const renderPage = () => {
     switch (page) {
       case "dashboard":
@@ -193,5 +205,18 @@ export default function App() {
         <main className="main">{renderPage()}</main>
       </div>
     </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// APP PRINCIPALE — ProduitProvider enveloppe tout
+// AppContent est DANS le Provider donc useProduit() y fonctionne
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function App() {
+  return (
+    <ProduitProvider>
+      <AppContent />
+    </ProduitProvider>
   );
 }
